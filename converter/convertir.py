@@ -97,10 +97,12 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 # sur toutes les versions d'iOS (les types "fetch", "websocket"… sont plus récents).
 TYPES = {
     "script": "script", "image": "image", "stylesheet": "style-sheet", "font": "font",
-    "media": "media", "xmlhttprequest": "raw", "websocket": "raw", "ping": "raw",
+    "media": "media", "xmlhttprequest": "raw", "websocket": "raw",
     "other": "raw", "popup": "popup", "subdocument": "SUBDOC", "document": "document",
 }
-TYPES_SANS_EQUIVALENT = {"object", "object-subrequest", "webrtc"}
+# "ping" shares WebKit's "raw" type with fetch and XHR, so a ping rule cannot be expressed without
+# also blocking every fetch (e.g. "*$ping,third-party" would break sites that load their own assets).
+TYPES_SANS_EQUIVALENT = {"object", "object-subrequest", "webrtc", "ping"}
 # Ce que veut dire « tous les types » pour une règle sans type (hors document principal).
 SOUS_RESSOURCES = ["font", "image", "media", "raw", "script", "style-sheet", "svg-document"]
 ALIAS = {
@@ -285,6 +287,10 @@ def regle_reseau(ligne, stats):
             return "generichide", [domaine(m.group(1))]
 
     filtres, ancre_domaine = motif(corps)
+    # A pattern that matches every URL and has no domain restriction would block a whole resource
+    # class on every site. EasyList only writes these for types WebKit cannot tell apart.
+    if not exception and filtres == [".*"] and not any(k in trigger for k in ("if-domain", "unless-domain")):
+        raise Ignore("motif universel sans restriction de domaine")
 
     # Exception $document : le site entier en liste blanche (toutes ses requêtes).
     if exception and "document" in types:

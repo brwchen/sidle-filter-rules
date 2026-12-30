@@ -30,6 +30,18 @@ class ConverterTests(unittest.TestCase):
         self.assertTrue(any(f.endswith("$") for f in filters))
         self.assertTrue(any("[^a-zA-Z0-9_.%-]" in f for f in filters))
 
+    def test_ping_rule_is_dropped_instead_of_blocking_every_fetch(self):
+        with self.assertRaises(conv.Ignore):
+            convert("*$ping,third-party")
+
+    def test_catch_all_pattern_without_domain_is_refused(self):
+        with self.assertRaises(conv.Ignore):
+            convert("$third-party,xmlhttprequest")
+
+    def test_catch_all_pattern_restricted_to_a_domain_is_kept(self):
+        _, rules = convert("$third-party,xmlhttprequest,domain=opensubtitles.org")
+        self.assertEqual(rules[0]["trigger"]["if-domain"], ["*opensubtitles.org"])
+
     def test_exception_stays_an_exception(self):
         kind, rules = convert("@@||example.com/ads/$script")
         self.assertEqual(kind, "exception")
