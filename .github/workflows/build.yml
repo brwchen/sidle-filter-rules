@@ -1,0 +1,50 @@
+name: Build filter rules
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download upstream lists
+        run: |
+          mkdir input
+          curl -fsSL --retry 3 --max-time 300 https://easylist.to/easylist/easylist.txt -o input/easylist.txt \
+            || curl -fsSL --retry 3 --max-time 300 https://easylist-downloads.adblockplus.org/easylist.txt -o input/easylist.txt
+          curl -fsSL --retry 3 --max-time 300 https://easylist.to/easylist/easyprivacy.txt -o input/easyprivacy.txt \
+            || curl -fsSL --retry 3 --max-time 300 https://easylist-downloads.adblockplus.org/easyprivacy.txt -o input/easyprivacy.txt
+      - name: Test converter
+        run: python3 tests/test_converter.py
+      - name: Convert and validate selectors
+        run: python3 converter/build.py --input input --output out --version "$(date -u +%Y%m%d%H%M)" --validate
+      - name: Compile in WebKit
+        run: swift converter/compile_check.swift out/rules.json
+      - name: Skip if unchanged
+        id: changed
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, subprocess, urllib.request
+          new = json.load(open("out/manifest.json"))
+          try:
+              old = json.load(urllib.request.urlopen("https://github.com/${{ github.repository }}/releases/latest/download/manifest.json"))
+              same = old.get("sha256") == new["sha256"]
+          except Exception:
+              same = False
+          print("same=" + ("true" if same else "false"))
+          PY
+      - name: Publish release
+        if: steps.changed.outputs.same != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c "import json;print(json.load(open('out/manifest.json'))['version'])")
+          gh release create "rules-$version" out/rules.json out/manifest.json out/report.json \
+            --title "Rules $version" --notes "EasyList and EasyPrivacy converted for WebKit. See NOTICE.md for licenses." --latest
+          gh release list --limit 100 --json tagName --jq '.[7:][].tagName' | xargs -r -n1 gh release delete --cleanup-tag --yes
